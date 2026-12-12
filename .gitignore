@@ -53,3 +53,14 @@ rsconnect/
 src/*.o
 src/*.so
 src/*.dll
+
+# Fichiers texte et CSV
+*.txt
+*.csv
+
+# Fichiers Excel (formats classiques, avec macros et fichiers temporaires)
+*.xls
+*.xlsx
+*.xlsm
+*.xlsb
+~$*.xls*

@@ -4,23 +4,104 @@ format: html
 editor: visual
 ---
 
-## Quarto
-
-Quarto enables you to weave together content and executable code into a finished document. To learn more about Quarto see <https://quarto.org>.
-
-## Running Code
-
-When you click the **Render** button a document will be generated that includes both content and the output of embedded code. You can embed code like this:
+## 
 
 ```{r}
-1 + 1
+library(dplyr)
+library(ggplot2)
+library(scales)
 ```
 
-You can add options to executable code like this
+Nettoyage des données
 
 ```{r}
-#| echo: false
-2 * 2
+info_pat <- read.csv2("info_pat.csv", sep =",")
+db_ensai <- read.table("db_ensai2026.txt", header = TRUE)
 ```
 
-The `echo: false` option disables the printing of code (only output is displayed).
+```{r}
+str(db_ensai)
+```
+
+```{r}
+summary(db_ensai)
+```
+
+```{r}
+any(is.na(db_ensai))
+```
+
+```{r}
+ggplot(db_ensai, aes(x = age_k1)) +
+  geom_histogram(
+    binwidth = 0.5,
+    fill = "#3a86d4",
+    color = "white",
+    linewidth = 0.3,
+    alpha = 0.85
+  ) +
+  geom_vline(
+    aes(xintercept = mean(age_k1, na.rm = TRUE)),
+    color = "#e63946",
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+  scale_x_continuous(breaks = breaks_pretty(n = 10)) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) +
+  labs(
+    title = "Distribution de l'âge",
+    subtitle = "La ligne pointillée rouge indique la moyenne",
+    x = "Âge (age_k1)",
+    y = "Effectif",
+    caption = "Source : Source"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16, margin = margin(b = 5)),
+    plot.subtitle = element_text(color = "grey40", size = 11, margin = margin(b = 15)),
+    plot.caption = element_text(color = "grey50", size = 9, margin = margin(t = 10)),
+    axis.title = element_text(face = "bold", color = "grey25"),
+    axis.title.x = element_text(margin = margin(t = 10)),
+    axis.title.y = element_text(margin = margin(r = 10)),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank()
+    
+  )
+```
+
+```{r}
+ggplot(db_ensai, aes(x = age_end_m2)) +
+  geom_histogram(
+    binwidth = 5,
+    fill = "#3a86d4",
+    color = "white",
+    linewidth = 0.3,
+    alpha = 0.85
+  ) +
+  geom_vline(
+    aes(xintercept = mean(age_k1, na.rm = TRUE)),
+    color = "#e63946",
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+  scale_x_continuous(breaks = breaks_pretty(n = 10)) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) +
+  labs(
+    title = "Distribution de l'âge",
+    subtitle = "La ligne pointillée rouge indique la moyenne",
+    x = "Âge (age_k1)",
+    y = "Effectif",
+    caption = "Source : Source"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16, margin = margin(b = 5)),
+    plot.subtitle = element_text(color = "grey40", size = 11, margin = margin(b = 15)),
+    plot.caption = element_text(color = "grey50", size = 9, margin = margin(t = 10)),
+    axis.title = element_text(face = "bold", color = "grey25"),
+    axis.title.x = element_text(margin = margin(t = 10)),
+    axis.title.y = element_text(margin = margin(r = 10)),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank()
+  )
+```
