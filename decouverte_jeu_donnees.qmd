@@ -10,17 +10,37 @@ editor: visual
 library(dplyr)
 library(ggplot2)
 library(scales)
+library(data.table)
+
+
 ```
 
 Nettoyage des données
 
 ```{r}
-info_pat <- read.csv2("info_pat.csv", sep =",")
-db_ensai <- read.table("db_ensai2026.txt", header = TRUE)
+info_pat <- fread("/home1/USERS/EPI-RAD/FCCSS_ENSAI2026/info_pat.csv")
+db_ensai <- fread("/home1/USERS/EPI-RAD/FCCSS_ENSAI2026/db_ensai2026.txt")
+
+```
+
+Extraction dose
+
+```{r}
+dossier <- "/home1/USERS/EPI-RAD/FCCSS_ENSAI2026/extraction_dose"
+fichiers <- list.files(dossier, full.names = TRUE)
+length(fichiers)          # nombre de fichiers
+head(basename(fichiers))  # quelques noms
+
+# lire UN fichier, et seulement ses 10 premières lignes
+library(data.table)       # si erreur : install.packages("data.table")
+x <- fread(fichiers[1], nrows = 10)
+names(x)                  # les colonnes
+x
 ```
 
 ```{r}
 str(db_ensai)
+
 ```
 
 ```{r}
