@@ -32,7 +32,6 @@ La base clinique comprend 6 905 patients, identifiés par un identifiant unique.
 La dose a été reconstruite par deux méthodes : DosEg (3 637 traitements, 78,6 %) et TPS (993 traitements, 21,4 %). Le recours à la méthode TPS dépend du rang du traitement : elle concerne 25,2 % des premiers traitements (896 sur 3 549) contre 9,0 % des traitements suivants (97 sur 1 081). Les deux méthodes pouvant être associées à des incertitudes différentes, cette répartition sera à prendre en compte dans la définition des scénarios d'incertitude dosimétrique.
 
 #### vérification des données manquantes : 
-
 ```{r}
 # 1. Patients EBRT = 1 absents de info_pat
 irr_sans_dosi <- cli %>%
@@ -133,8 +132,152 @@ cox <- coxph(Surv(t_suivi_m2, statut_m2) ~ mean_brain, data = irr)
 summary(cox)                                              # coef = beta, exp(coef) = HR par Gy
 ```
 Un modèle de Cox univarié sur les 3 629 patients irradiés (127 méningiomes), avec la dose moyenne au cerveau pour seule covariable, donne un coefficient β̂ de 0,078 par Gy (erreur standard de 0,005). Cela correspond à un rapport de risques de 1,082 par Gy (IC à 95 % : 1,071 à 1,093), soit environ 2,2 pour 10 Gy (IC à 95 % : 2,0 à 2,4). L'association est significative (test de Wald, p < 2e-16) et la concordance est de 0,87. Ce coefficient constitue la valeur de référence pour définir les valeurs de β_vrai des simulations. Il est non ajusté, estimé avec le temps de suivi comme échelle de temps et sous l'hypothèse d'une relation log-linéaire entre la dose et le risque.
+
+------------- figure pour la note d'étape ---------
+
 ```{r}
 
+library(knitr)
+library(kableExtra)
+library(cmprsk)   
+
+dir.create("figures", showWarnings = FALSE)
+
+violet <- "#6A3D9A"; vert <- "seagreen"
+theme_rapport <- function() {
+  theme_bw(base_size = 11) +
+    theme(panel.grid.minor = element_blank(),
+          panel.border = element_rect(colour = "grey25", fill = NA),
+          legend.position = "top", legend.title = element_blank())
+}
+fmt_ms <- function(x) sprintf("%.1f ± %.1f", mean(x, na.rm = TRUE), sd(x, na.rm = TRUE))
+fmt_n  <- function(x, N) sprintf("%d (%.1f %%)", x, 100 * x / N)
+
+# Note de bas de tableau avec les champs demandés (champ, source, année, abréviations, lecture)
+note <- function(t, champ, abrev, lecture)
+  footnote(t, general = paste0("Champ : ", champ, ". Source : cohorte FCCSS, [année]. ",
+                               "Abréviations : ", abrev, ". Lecture : ", lecture),
+           general_title = "", footnote_as_chunk = TRUE, threeparttable = TRUE)
+
+# ---------- Tableau 1 : cohorte selon EBRT ----------
+resume <- function(d) {
+  N <- nrow(d)
+  c(sprintf("%d", N),
+    fmt_n(sum(d$sexe == 1), N), fmt_n(sum(d$sexe == 2), N),
+    fmt_n(sum(d$cancer_group_v2 == "non_cns"), N),
+    fmt_n(sum(d$cancer_group_v2 == "medullo"), N),
+    fmt_n(sum(d$cancer_group_v2 == "other_c"), N),
+    fmt_ms(d$age_k1), fmt_ms(d$age_start_m2), fmt_ms(d$t_suivi_m2),
+    sprintf("%.0f", sum(d$t_suivi_m2)),
+    fmt_n(sum(d$statut_cmprsk_m2 == 1), N),
+    fmt_n(sum(d$statut_cmprsk_m2 == 2), N),
+    fmt_n(sum(d$statut_cmprsk_m2 == 3), N),
+    sprintf("%.2f", 1000 * sum(d$statut_m2 == 1) / sum(d$t_suivi_m2)))
+}
+tab1 <- tibble(
+  Variable = c("Effectif", "Garçons", "Filles", "Tumeur non SNC", "Médulloblastome",
+               "Autre tumeur du SNC", "Âge au 1er cancer (ans)", "Âge au début du suivi (ans)",
+               "Durée de suivi (ans)", "Personnes-années", "Méningiomes", "Décès",
+               "Autres tumeurs du SNC", "Taux de méningiome (pour 1 000 pers.-années)"),
+  Ensemble = resume(cli),
+  `EBRT = 0` = resume(filter(cli, EBRT == 0)),
+  `EBRT = 1` = resume(filter(cli, EBRT == 1)))
+
+tab1 %>%
+  kable(booktabs = TRUE, align = "lccc",
+        caption = "Caractéristiques de la cohorte selon l'exposition à la radiothérapie externe") %>%
+  kable_styling(latex_options = "hold_position") %>%
+  pack_rows("Sexe", 2, 3) %>% pack_rows("Premier cancer", 4, 6) %>%
+  pack_rows("Âge et suivi", 7, 10) %>% pack_rows("Événements", 11, 14) %>%
+  note(champ = "patients de la cohorte (N = 6 905)",
+       abrev = "EBRT : radiothérapie externe ; SNC : système nerveux central ; ± : écart-type",
+       lecture = "parmi les patients EBRT = 1, [X] % ont eu un méningiome.")
+
+# ---------- Tableau 2 : méthode de dosimétrie selon le rang du traitement ----------
+pat2 <- pat %>%
+  mutate(rang = if_else(numerotrait == "A", "Traitement A", "Traitements B et suivants"))
+tab2 <- bind_rows(pat2, mutate(pat2, rang = "Ensemble")) %>%
+  count(rang, dosimetrie) %>%
+  pivot_wider(names_from = dosimetrie, values_from = n, values_fill = 0) %>%
+  mutate(Total = DosEg + TPS,
+         DosEg = fmt_n(DosEg, Total), TPS = fmt_n(TPS, Total),
+         rang = factor(rang, levels = c("Traitement A", "Traitements B et suivants", "Ensemble"))) %>%
+  arrange(rang) %>% rename(`Rang du traitement` = rang)
+
+tab2 %>%
+  kable(booktabs = TRUE, align = "lccc",
+        caption = "Méthode de reconstruction dosimétrique selon le rang du traitement") %>%
+  kable_styling(latex_options = "hold_position") %>%
+  note(champ = "traitements du fichier de dosimétrie (n = 4 630)",
+       abrev = "DosEg et TPS : méthodes de reconstruction dosimétrique ; TPS : système de planification de traitement",
+       lecture = "[X] % des premiers traitements sont reconstruits par TPS.")
+
+# ---------- Tableau 3 : doses chez les patients irradiés ----------
+labs3 <- c(mean_cns = "Dose moyenne au SNC (Gy)", mean_brain = "Dose moyenne au cerveau (Gy)",
+           v5_brain = "Volume du cerveau recevant 5 Gy ou plus (%)")
+tab3 <- irr %>%
+  select(mean_cns, mean_brain, v5_brain) %>%
+  pivot_longer(everything(), names_to = "Variable", values_to = "x") %>%
+  group_by(Variable) %>%
+  summarise(`Eff.` = n(), Min = min(x), Q1 = quantile(x, .25),
+            `Moyenne ± SD` = sprintf("%.2f ± %.2f", mean(x), sd(x)),
+            `Médiane` = median(x), Q3 = quantile(x, .75), Max = max(x)) %>%
+  arrange(match(Variable, names(labs3))) %>%
+  mutate(Variable = unname(labs3[Variable]))
+
+tab3 %>%
+  kable(booktabs = TRUE, digits = 2, align = "lcccccc",
+        caption = "Résumé statistique des doses chez les patients irradiés") %>%
+  kable_styling(latex_options = "hold_position") %>%
+  note(champ = "patients avec EBRT = 1 (N = 3 629)",
+       abrev = "Gy : gray ; Q1, Q3 : premier et troisième quartiles ; SD : écart-type",
+       lecture = "la moitié des patients irradiés reçoivent moins de [X] Gy au cerveau.")
+
+# ---------- Figure 1 : distribution des doses selon le type de tumeur ----------
+irr_f <- irr %>%
+  mutate(type = factor(cancer_group_v3, levels = c("cns", "non_cns"),
+                       labels = c("Tumeur du SNC", "Tumeur non SNC")))
+n_type <- table(irr_f$type)
+fig1 <- ggplot(irr_f, aes(mean_brain, fill = type)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 40, alpha = .55,
+                 position = "identity", colour = "white") +
+  scale_fill_manual(values = c(violet, vert),
+                    labels = paste0(levels(irr_f$type), " (n = ", n_type, ")")) +
+  labs(x = "Dose moyenne au cerveau (Gy)", y = "Densité") + theme_rapport()
+ggsave("figures/fig1_dose_type_tumeur.png", fig1, width = 7, height = 4.5, dpi = 300)
+
+# ---------- Figure 2 : dose selon la survenue d'un méningiome ----------
+irr_s <- irr %>%
+  mutate(statut = factor(statut_m2, levels = c(0, 1),
+                         labels = c("Sans méningiome", "Méningiome")))
+n_s <- table(irr_s$statut)
+fig2 <- ggplot(irr_s, aes(statut, mean_brain, fill = statut, colour = statut)) +
+  geom_jitter(width = .2, alpha = .15, size = .8) +
+  geom_boxplot(alpha = .5, outlier.shape = NA, width = .5, colour = "grey25") +
+  scale_fill_manual(values = c(violet, vert)) + scale_colour_manual(values = c(violet, vert)) +
+  scale_x_discrete(labels = paste0(levels(irr_s$statut), "\n(n = ", n_s, ")")) +
+  labs(x = NULL, y = "Dose moyenne au cerveau (Gy)") +
+  theme_rapport() + theme(legend.position = "none")
+ggsave("figures/fig2_dose_statut.png", fig2, width = 6, height = 4.5, dpi = 300)
+
+# ---------- Figure 3 : incidence cumulée du méningiome selon la dose ----------
+cli_c <- cli %>%
+  mutate(dose_cerveau = coalesce(mean_brain, 0),
+         classe = cut(dose_cerveau, breaks = c(-Inf, 1, 5, 20, Inf),
+                      labels = c("≤ 1 Gy", "]1 ; 5] Gy", "]5 ; 20] Gy", "> 20 Gy")))
+ci <- cuminc(ftime = cli_c$t_suivi_m2, fstatus = cli_c$statut_cmprsk_m2, group = cli_c$classe)
+noms <- names(ci)[grepl(" 1$", names(ci))]                   # événement 1 = méningiome
+courbes <- bind_rows(lapply(noms, function(nm)
+  tibble(classe = sub(" 1$", "", nm), temps = ci[[nm]]$time, inc = 100 * ci[[nm]]$est))) %>%
+  mutate(classe = factor(classe, levels = levels(cli_c$classe)))
+n_c <- table(cli_c$classe)
+fig3 <- ggplot(courbes, aes(temps, inc, colour = classe)) +
+  geom_step(linewidth = 1, alpha = .85) +
+  scale_colour_manual(values = colorRampPalette(c(vert, violet))(4),
+                      labels = paste0(levels(cli_c$classe), " (n = ", n_c, ")")) +
+  labs(x = "Temps depuis le début du suivi (années)",
+       y = "Incidence cumulée du méningiome (%)") + theme_rapport()
+ggsave("figures/fig3_incidence_cumulee.png", fig3, width = 7, height = 4.5, dpi = 300)
 ```
 
 ```{r}
