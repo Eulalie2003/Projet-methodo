@@ -1,0 +1,254 @@
+---
+title: "analyses_descriptives"
+format: html
+---
+
+```{r}
+library(dplyr)
+library(readr)
+library(tidyr)
+library(survival)
+library(ggplot2)
+```
+
+```{r}
+pat <- read_csv("info_pat.csv",
+                col_types = cols(.default = "d", numerotrait = "c", dosimetrie = "c"))                       
+cli <- read_delim("db_ensai2026.txt", delim = "\t")
+
+n_distinct(pat$ID_ENSAI_2026)
+```
+# 1. Effectifs et traitements
+```{r}
+nrow(cli); n_distinct(cli$ID_ENSAI_2026)                 # doit être identique
+cli %>% count(EBRT)
+pat %>% count(ID_ENSAI_2026) %>% count(n, name = "nb_patients")   # traitements par patient
+pat %>% group_by(dosimetrie) %>% summarise(n_patients = n_distinct(ID_ENSAI_2026))
+pat %>% count(numerotrait, dosimetrie)
+
+```
+La base clinique comprend 6 905 patients, identifiés par un identifiant unique. Parmi eux, 3 629 (52,6 %) ont reçu une radiothérapie externe (EBRT = 1) et 3 276 (47,4 %) n'en ont pas reçu. Le fichier de dosimétrie individuelle contient 4 630 lignes, chacune correspondant à un traitement, pour 3 564 patients distincts. La majorité de ces patients (2 731, soit 76,6 %) n'ont eu qu'un seul traitement. Les autres en ont eu deux (657), trois (133), quatre (30), cinq (12) et, pour un patient, six.
+
+La dose a été reconstruite par deux méthodes : DosEg (3 637 traitements, 78,6 %) et TPS (993 traitements, 21,4 %). Le recours à la méthode TPS dépend du rang du traitement : elle concerne 25,2 % des premiers traitements (896 sur 3 549) contre 9,0 % des traitements suivants (97 sur 1 081). Les deux méthodes pouvant être associées à des incertitudes différentes, cette répartition sera à prendre en compte dans la définition des scénarios d'incertitude dosimétrique.
+
+#### vérification des données manquantes : 
+
+```{r}
+# 1. Patients EBRT = 1 absents de info_pat
+irr_sans_dosi <- cli %>%
+  filter(EBRT == 1) %>%
+  anti_join(pat, by = "ID_ENSAI_2026")
+nrow(irr_sans_dosi)                                   # attendu : 65
+irr_sans_dosi %>% count(cancer_group_v3)              # type de tumeur de ces patients
+summary(irr_sans_dosi$mean_cns)                       # leur dose moyenne au SNC
+
+# Sens inverse : patients de info_pat sans EBRT = 1 dans cli
+pat %>%
+  distinct(ID_ENSAI_2026) %>%
+  anti_join(filter(cli, EBRT == 1), by = "ID_ENSAI_2026") %>%
+  nrow()
+
+# 2. Patients avec les deux méthodes de dosimétrie
+deux_methodes <- pat %>%
+  group_by(ID_ENSAI_2026) %>%
+  filter(n_distinct(dosimetrie) > 1) %>%
+  ungroup() %>%
+  select(ID_ENSAI_2026, numerotrait, dosimetrie, dose)
+deux_methodes
+
+# 3. Patients sans traitement A
+sans_A <- pat %>%
+  group_by(ID_ENSAI_2026) %>%
+  filter(!"A" %in% numerotrait) %>%
+  ungroup()
+n_distinct(sans_A$ID_ENSAI_2026)                      # attendu : 15
+sans_A %>% count(ID_ENSAI_2026, numerotrait)          # quels traitements ils ont à la place
+```
+1. Les 65 patients EBRT = 1 sans dosimétrie. Ils ont tous une tumeur pas sur le système nerveux central (SNC) et des doses très faibles au SNC (médiane 0,016 Gy, moyenne 0,14 Gy, maximum 1,34 Gy). Comme EBRT vaut 1 dès que la dose moyenne est strictement positive, une dose de 0,00005 Gy suffit pour être classé irradié. Il est donc probable que ces patients ne reçoivent qu'un rayonnement diffusé négligeable et n'aient pas de reconstruction individuelle. Le sens inverse est cohérent : aucun patient de info_pat n'est absent des patients EBRT = 1.
+
+2. Les deux patients aux deux méthodes (2872 et 5438). Leur traitement A est reconstruit par TPS et leur traitement B par DosEg. Cela confirme que le TPS concerne surtout les premiers traitements.
+
+3. Les 15 patients sans traitement A. Pour ceux qui s'affichent (10 lignes sur 15 patients), le premier traitement disponible est B, C ou E. Le premier traitement n'est donc pas reconstruit dans ce fichier, ce qui peut sous-estimer leur dose cumulée.
+
+
+# 2. Cohorte et suivi
+```{r}
+cli %>% count(sexe)
+cli %>% count(cancer_group_v2)
+cli %>% summarise(across(c(age_k1, age_start_m2, age_end_m2, t_suivi_m2),
+                         list(moy = mean, med = median, min = min, max = max),
+                         na.rm = TRUE))
+cli %>% count(statut_m2)
+cli %>% count(statut_cmprsk_m2)
+cli %>%
+  group_by(EBRT) %>%
+  summarise(n = n(),
+            evts = sum(statut_m2 == 1),
+            pers_ans = sum(t_suivi_m2),
+            taux_p1000 = 1000 * evts / pers_ans)
+
+```
+La cohorte comprend 6 905 patients, dont 3 768 garçons (54,6 %) et 3 137 filles (45,4 %). Le premier cancer est une tumeur non SNC dans 5 883 cas (85,2 %), un médulloblastome dans 304 cas (4,4 %) et une autre tumeur du SNC dans 718 cas (10,4 %). L'âge au premier cancer est de 6,6 ans en moyenne (médiane de 5,3 ans, étendue de 0 à 20,6 ans). Le suivi débute à un âge moyen de 11,6 ans (médiane de 10,3 ans), soit environ 5 ans après le premier cancer, et se termine à un âge moyen de 36,0 ans (médiane de 36,3 ans, maximum de 82,7 ans). La durée de suivi est de 24,5 ans en moyenne (médiane de 24,4 ans, maximum de 68,6 ans), pour un total de 168 838 personnes-années.
+
+À la fin du suivi, 137 patients (2,0 %) ont développé un méningiome, 1 151 (16,7 %) sont décédés et 52 (0,75 %) ont développé une autre tumeur du SNC, ces deux derniers événements constituant des risques concurrents. Les 5 565 patients restants (80,6 %) sont vivants sans tumeur cérébrale. Le taux d'incidence brut du méningiome est de 1,36 pour 1 000 personnes-années chez les patients ayant reçu une radiothérapie externe (127 événements pour 93 514 personnes-années), contre 0,13 chez les autres (10 événements pour 75 324 personnes-années), soit un rapport d'environ 10. Ces taux sont bruts et ne tiennent pas compte de l'âge, du sexe ni du type de tumeur.
+
+/!\ Les décès concernent 16,7 % de la cohorte, ce qui est loin d'être négligeable. Cela justifie de discuter la censure des décès (comme dans votre compte rendu) par rapport à un modèle de Fine et Gray, que statut_cmprsk_m2 permet d'ajuster.
+
+# 3. Doses (patients irradiés)
+```{r}
+irr <- cli %>%
+  filter(EBRT == 1) %>%
+  mutate(v5_brain = v5_10_brain * 10)                    # en %
+
+irr %>%
+  summarise(across(c(mean_cns, mean_brain, v5_brain),
+                   list(moy = ~mean(.x, na.rm = TRUE),
+                        med = ~median(.x, na.rm = TRUE),
+                        q1  = ~quantile(.x, .25, na.rm = TRUE),
+                        q3  = ~quantile(.x, .75, na.rm = TRUE),
+                        max = ~max(.x, na.rm = TRUE)))) %>%
+  pivot_longer(everything(), names_to = c("variable", ".value"),
+               names_pattern = "(.*)_(moy|med|q1|q3|max)")
+
+irr %>%
+  group_by(statut_m2) %>%
+  summarise(n = n(), med_dose = median(mean_brain), moy_dose = mean(mean_brain))
+
+ggplot(irr, aes(mean_brain)) +
+  geom_histogram(bins = 40) +
+  facet_wrap(~ cancer_group_v3, scales = "free_y") +
+  labs(x = "Dose moyenne au cerveau (Gy)", y = "Nombre de patients")
+
+ggplot(irr, aes(factor(statut_m2), mean_brain)) +
+  geom_boxplot() +
+  labs(x = "Méningiome (1 = oui)", y = "Dose moyenne au cerveau (Gy)")
+```
+Parmi les 3 629 patients irradiés, la dose moyenne au cerveau est de 8,6 Gy (médiane de 0,84 Gy, premier quartile de 0,14 Gy, troisième quartile de 14,3 Gy, maximum de 56,6 Gy). La dose moyenne au SNC est du même ordre (moyenne de 8,7 Gy, médiane de 1,5 Gy, maximum de 55,7 Gy). La distribution est fortement asymétrique : la moitié des patients irradiés reçoivent moins de 0,84 Gy au cerveau. Le volume du cerveau recevant au moins 5 Gy est de 27,8 % en moyenne, mais sa médiane est de 0,05 % et son troisième quartile de 58,7 %. La plupart des patients n'ont donc presque aucun volume exposé à 5 Gy ou plus, alors qu'un sous-groupe a l'ensemble du cerveau au-dessus de ce seuil. La distribution diffère selon le type de premier cancer (Figure X) : pour les tumeurs du SNC, les doses s'étalent de 0 à environ 57 Gy, tandis que pour les tumeurs non SNC elles se concentrent près de 0 Gy, avec une queue qui atteint environ 43 Gy.
+
+Les patients ayant développé un méningiome ont reçu des doses plus élevées (Figure Y) : la dose moyenne au cerveau est de 24,6 Gy (médiane de 28,3 Gy) contre 8,1 Gy (médiane de 0,73 Gy) chez les autres. Cette comparaison est descriptive et ne tient compte ni de la durée de suivi, ni de l'âge, ni du type de tumeur.
+
+# 4. Premier Cox (calibration du beta de référence)
+```{r}
+cox <- coxph(Surv(t_suivi_m2, statut_m2) ~ mean_brain, data = irr)
+summary(cox)                                              # coef = beta, exp(coef) = HR par Gy
+```
+Un modèle de Cox univarié sur les 3 629 patients irradiés (127 méningiomes), avec la dose moyenne au cerveau pour seule covariable, donne un coefficient β̂ de 0,078 par Gy (erreur standard de 0,005). Cela correspond à un rapport de risques de 1,082 par Gy (IC à 95 % : 1,071 à 1,093), soit environ 2,2 pour 10 Gy (IC à 95 % : 2,0 à 2,4). L'association est significative (test de Wald, p < 2e-16) et la concordance est de 0,87. Ce coefficient constitue la valeur de référence pour définir les valeurs de β_vrai des simulations. Il est non ajusté, estimé avec le temps de suivi comme échelle de temps et sous l'hypothèse d'une relation log-linéaire entre la dose et le risque.
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
+
+```{r}
+
+```
